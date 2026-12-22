@@ -2,7 +2,7 @@
 
 **Your GPU rediscovers bit hacks.**
 
-Type what a function of 32-bit words should compute. xorcery brute-forces *every* straight-line program over the ops you allow — billions per second, on your GPU, in the browser — returns the shortest one, and then **proves** it by evaluating all 4,294,967,296 possible inputs.
+Type what a function of 32-bit words should compute. xorcery brute-forces *every* straight-line program over the ops you allow, billions per second, on your GPU, in the browser. It returns the shortest one and then **proves** it by evaluating all 4,294,967,296 possible inputs.
 
 [![ci](https://github.com/zaydmulani09/xorcery/actions/workflows/ci.yml/badge.svg)](https://github.com/zaydmulani09/xorcery/actions/workflows/ci.yml)
 
@@ -17,7 +17,7 @@ proof       identical to the spec on all 4,294,967,296 inputs (190 ms on an Inte
 minimality  all 3,618 dead-code-free programs of length < 3 were tried and none match
 ```
 
-It is a *superoptimizer* in the original sense (Massalin, 1987): no heuristics, no SMT solver, no LLM — exhaustive enumeration, made practical by a search kernel that evaluates a few billion candidate programs per second on an integrated laptop GPU, and made trustworthy by exhaustive verification and a startup self-test that catches miscompiling shader compilers.
+It is a *superoptimizer* in the original sense (Massalin, 1987): no heuristics, no SMT solver, no LLM, only exhaustive enumeration, made practical by a search kernel that evaluates a few billion candidate programs per second on an integrated laptop GPU, and made trustworthy by exhaustive verification and a startup self-test that catches miscompiling shader compilers.
 
 ## What it found
 
@@ -29,9 +29,9 @@ Running the standard [Hacker's Delight benchmark](#benchmark) (Gulwani et al., P
 | does the word contain a zero byte? (0/1) | 5 ops | **4 ops**: `x < (x \| (0x80808080 & (x - 0x01010101)))` | proved on all 2^32 inputs |
 | turn off the rightmost run of 1s | `((x \| (x-1)) + 1) & x` | also `x & (x + (x & -x))` and `x & (x - (x \| -x))` | same length, new forms |
 | mask of trailing zeros | `~x & (x - 1)` | also `~(x \| -x)` | same length |
-| isolate the highest set bit (with `clz`) | — | `x & (0x80000000 >> clz(x))` | correct at x = 0, where the obvious version fails |
+| isolate the highest set bit (with `clz`) | n/a | `x & (0x80000000 >> clz(x))` | correct at x = 0, where the obvious version fails |
 | absolute difference (signed) | `t = x - y; (t ^ (t>>31)) - (t>>31)` | **no correct program of ≤ 5 ops exists** in the base ISA | the textbook trick is wrong under overflow; xorcery refuses it |
-| exchange two bit fields (P19, three inputs) | 6 ops | `t = y & (x ^ (x >> z)); (t << z) ^ x ^ t` — the textbook program, and **nothing shorter exists** | found at length 6 after 101,760,512,958 candidates (8.6 min on the Iris Xe) |
+| exchange two bit fields (P19, three inputs) | 6 ops | `t = y & (x ^ (x >> z)); (t << z) ^ x ^ t`, the textbook program, and **nothing shorter exists** | found at length 6 after 101,760,512,958 candidates (8.6 min on the Iris Xe) |
 
 "Textbook" counts instructions in xorcery's ISA (a compare that yields 0/1 is one op).
 
@@ -39,7 +39,7 @@ Running the standard [Hacker's Delight benchmark](#benchmark) (Gulwani et al., P
 
 ### 1. The spec
 
-Specs are C expressions over 32-bit words — the same thing you'd paste into a compiler:
+Specs are C expressions over 32-bit words, the same thing you'd paste into a compiler:
 
 ```c
 (int)x < 0 ? -x : x                 // signedness is a static tag, exactly as in C
@@ -52,7 +52,7 @@ The spec is compiled twice: to JavaScript for the CPU and to WGSL for the GPU, f
 
 ### 2. The program space
 
-A program is a list of instructions `r_i = op(a, b)` where `a`, `b` are inputs, pool constants, or earlier results. Each slot has a *digit* (an op and an operand pair), and a whole program is a mixed-radix number. Only *dead-code-free* programs are ever evaluated — every result except the last must be read later — because a program with an unused instruction is a shorter program in disguise, and the shorter one was already tried.
+A program is a list of instructions `r_i = op(a, b)` where `a`, `b` are inputs, pool constants, or earlier results. Each slot has a *digit* (an op and an operand pair), and a whole program is a mixed-radix number. Only *dead-code-free* programs are ever evaluated (every result except the last must be read later), because a program with an unused instruction is a shorter program in disguise, and the shorter one was already tried.
 
 The number of dead-code-free programs of each length is computed by a small dynamic program over "which results are still unread" (`deadCodeFreeCount` in `src/core/space.ts`). With 10 base ops, one input and four constants: 54 · 3,564 · 312,984 · 37,919,664 · 6,200,652,384 programs for lengths 1–5; canonical ordering (below) brings the search down to 54 · 3,564 · 295,164 · 30,561,564 · 3,889,886,244. The GPU's evaluated count matches the CPU enumerator's count exactly, which is how the kernel's pruning is known to be complete.
 
@@ -60,28 +60,28 @@ The number of dead-code-free programs of each length is computed by a small dyna
 
 `src/gpu/kernel.ts` generates a WGSL compute shader, specialised for the enabled ops, that enumerates every dead-code-free program of length L:
 
-- **One workgroup owns one prefix** — the first L−2 instructions. Thread *s* evaluates the whole prefix on sample *s* into workgroup memory (32 samples), once.
+- One workgroup owns one prefix: the first L−2 instructions. Thread *s* evaluates the whole prefix on sample *s* into workgroup memory (32 samples), once.
 - **Each thread takes a share of the middle slot's candidates**, computes that instruction's 32-sample vector into registers, and
 - **runs the last slot's inner loop**, unrolled per op by the generator: for every operand pair that reads the middle result, one ALU op and one compare per sample, exiting at the first sample that disagrees with the spec. Almost every wrong program dies on sample 0.
 - Dead code is pruned structurally: the last instruction must read the middle result, and unread prefix results must be consumed by the two remaining instructions (`needed`/`rem` in the kernel), so the kernel never decodes a program it will not evaluate.
-- Instruction order is canonical: two adjacent instructions that do not depend on each other could be swapped without changing the function, so only the order with increasing instruction keys is enumerated. Every DAG has such an order (the lexicographically smallest topological one), so nothing is lost, and ~35% of the programs at length 5 disappear — along with the work of computing their middle vectors.
+- Instruction order is canonical: two adjacent instructions that do not depend on each other could be swapped without changing the function, so only the order with increasing instruction keys is enumerated. Every DAG has such an order (the lexicographically smallest topological one), so nothing is lost, and ~35% of the programs at length 5 disappear, along with the work of computing their middle vectors.
 - The prefix index is a mixed-radix odometer with carry, so lengths whose prefix count exceeds 2^32 still work without 64-bit integers.
 - Matches are claimed with an atomic and written as packed instructions; the CPU re-evaluates every claimed program (the GPU/CPU "tri-check") before believing it.
 
-Dispatches are sized adaptively to ~45 ms each (Windows kills GPU contexts that hog the device), so the page stays responsive and progress is live. The kernel depends only on the op list — length, constants and slot layout arrive through buffers — so one shader compile (1–3 s on some drivers) serves every length of a search.
+Dispatches are sized adaptively to ~45 ms each (Windows kills GPU contexts that hog the device), so the page stays responsive and progress is live. The kernel depends only on the op list (length, constants and slot layout arrive through buffers), so one shader compile (1–3 s on some drivers) serves every length of a search.
 
-Measured on an **Intel Iris Xe** (integrated, 96 EU): **~4.4 billion programs/s** at length 5 — the 3.9 billion canonical dead-code-free programs of length 5 over the base ISA take about one second. Discrete GPUs should be 5–20× faster. The generated kernel for the base ISA is checked in as [`docs/kernel-base.wgsl`](docs/kernel-base.wgsl) if you want to read it without running anything.
+Measured on an **Intel Iris Xe** (integrated, 96 EU): **~4.4 billion programs/s** at length 5. The 3.9 billion canonical dead-code-free programs of length 5 over the base ISA take about one second. Discrete GPUs should be 5–20× faster. The generated kernel for the base ISA is checked in as [`docs/kernel-base.wgsl`](docs/kernel-base.wgsl) if you want to read it without running anything.
 
 ### 3b. Synthesized constants
 
-The constant pool is small on purpose — every constant widens every slot — but the *last* instruction can use any 32-bit constant at no enumeration cost. For `r = v op c` the samples determine `c`: `add` gives `c = t − v`, `xor` gives `c = t ^ v`, `mul` gives `c = t · v⁻¹ (mod 2³²)` when some sample value is odd, `and`/`or` constrain `c` bit by bit (a conflict means no such constant), and shift amounts are just tried. So `(x ^ (x >> 1)) & 0x55555555` is found with the default pool of `0, 1, 31, -1` — the mask is *solved*, not searched. The result card says when a constant was synthesized.
+The constant pool is small on purpose, since every constant widens every slot, but the *last* instruction can use any 32-bit constant at no enumeration cost. For `r = v op c` the samples determine `c`: `add` gives `c = t − v`, `xor` gives `c = t ^ v`, `mul` gives `c = t · v⁻¹ (mod 2³²)` when some sample value is odd, `and`/`or` constrain `c` bit by bit (a conflict means no such constant), and shift amounts are just tried. So `(x ^ (x >> 1)) & 0x55555555` is found with the default pool of `0, 1, 31, -1`, because the mask is *solved* for directly. The result card says when a constant was synthesized.
 
-### 4. Screening and verification (CEGIS, the honest way)
+### 4. Screening and verification (CEGIS)
 
-The search only sees 32 samples — generic values first (they reject almost everything), edge cases after. A candidate that survives them is screened on the CPU against a few thousand structured inputs; a counterexample replaces one of the sample slots and the search continues. When the search finishes, the winner is verified on the GPU:
+The search only sees 32 samples: generic values first (they reject almost everything), edge cases after. A candidate that survives them is screened on the CPU against a few thousand structured inputs; a counterexample replaces one of the sample slots and the search continues. When the search finishes, the winner is verified on the GPU:
 
 - **one input**: every one of the 2^32 inputs. This is a proof of equivalence with the spec, not a test. ~100 ms.
-- **two inputs**: all 2^32 pairs of 16-bit values, the same with high halves set, mixed halves, a grid of special values, and 2^30 hashed pairs — 22.5 billion inputs, labelled *verified*, never *proved*: 2^64 pairs cannot be enumerated.
+- **two inputs**: all 2^32 pairs of 16-bit values, the same with high halves set, mixed halves, a grid of special values, and 2^30 hashed pairs. That is 22.5 billion inputs, labelled *verified*, never *proved*: 2^64 pairs cannot be enumerated.
 - **three inputs**: the special-value grid and 2^30 hashed triples.
 
 Before any verdict is accepted, the verification kernel dumps `prog(x)` and `spec(x)` for 512 inputs and the CPU checks that the GPU computed what JavaScript computes. If it did not, the GPU is declared unreliable and the verification reruns on the CPU in a worker (2^32 inputs in ~30 s).
@@ -90,7 +90,7 @@ That spot check exists because it was needed: while xorcery was being built, the
 
 ### 5. Minimality
 
-Lengths are searched in increasing order and a length is exhausted before the next begins, so the first hit is the shortest program **in the chosen ISA with the chosen constant pool** — a claim the result card states precisely, with the number of shorter programs that were tried. It says nothing about programs using other ops, other constants, branches, or loops.
+Lengths are searched in increasing order and a length is exhausted before the next begins, so the first hit is the shortest program **in the chosen ISA with the chosen constant pool**. The result card states this along with the number of shorter programs that were tried. It says nothing about programs using other ops, other constants, branches, or loops.
 
 ## Benchmark
 
@@ -117,11 +117,11 @@ The 25 programs from *Synthesis of Loop-Free Programs* (Gulwani, Jha, Tiwari, Ve
 | P17 turn off rightmost run of 1s | 4 | 4 | `x & (x + (x & -x))` | 259 ms | 2^32 |
 | P18 is power of two | 4 | **3** | `t = -x; (x ^ t) < t` | 52 ms | 2^32 |
 | P19 exchange bit fields (3 inputs) | 6 | 6 (at max length 6) | `t = y & (x ^ (x >> z)); (t << z) ^ x ^ t` | 8.6 min (101.8 B programs) | 1.07 B triples |
-| P20 next with same popcount | 9 | none ≤ 4 | | 3.6 s † | — |
-| P21 cycle three values (3 inputs) | 8 | none ≤ 4 | | 163 ms | — |
+| P20 next with same popcount | 9 | none ≤ 4 | | 3.6 s † | n/a |
+| P21 cycle three values (3 inputs) | 8 | none ≤ 4 | | 163 ms | n/a |
 | P22 parity (with popcnt) | 2 | 2 | `popcnt(x) & 1` | 24 ms | 2^32 |
-| P23 popcount (base ISA) | 12 | none ≤ 4 | | 107 ms | — |
-| P24 round up to power of two | 12 | none ≤ 4 | | 77 ms | — |
+| P23 popcount (base ISA) | 12 | none ≤ 4 | | 107 ms | n/a |
+| P24 round up to power of two | 12 | none ≤ 4 | | 77 ms | n/a |
 | P25 mulhi (with mulhi) | 1 | 1 | `mulhi(x, y)` | 21 ms | 22.5 B pairs |
 | sign-extend a byte | 2 | 2 | `(int)(x << 24) >> 24` | 20 ms | 2^32 |
 | signed halve toward zero | 3 | 3 | `(int)(x + (x >> 31)) >> 1` | 64 ms | 2^32 |
@@ -129,14 +129,14 @@ The 25 programs from *Synthesis of Loop-Free Programs* (Gulwani, Jha, Tiwari, Ve
 | isolate the highest 1-bit (with clz) | 3 | 3 | `x & (0x80000000 >> clz(x))` | 3.9 s † | 2^32 |
 | unsigned min | 5 | 5 | `y + (-(x < y) & (x - y))` | 4.5 s (11.8 B programs) | 22.5 B pairs |
 | zero byte in word? (0/1) | 5 | **4** | `x < (x \| ((x - 0x01010101) & 0x80808080))` | 102 ms | 2^32 |
-| absolute difference (signed) | 4 (wrong) | none ≤ 5 | | 10 s (30.7 B programs) | — |
+| absolute difference (signed) | 4 (wrong) | none ≤ 5 | | 10 s (30.7 B programs) | n/a |
 | round up to a multiple of 8 | 2 | 2 | `(x + 7) & -8` | 27 ms | 2^32 |
 | swap adjacent bit pairs | 5 | 5 | `t = x & 0x33333333; ((x - t) >> 2) + (t << 2)` | 1.1 s | 2^32 |
 | multiple of 3? (no division) | 2 | 2 | `(x * 0xaaaaaaab) <= 0x55555555` | 35 ms | 2^32 |
 
 † includes a ~2–3 s one-time shader compile for an ISA that had not been used yet in that session.
 
-P19–P21 and P23–P24 have textbook solutions of 6–12 instructions; brute force at length 6 is ~10^12 programs (minutes on this GPU, well under a minute on a large discrete one), and length 7+ is out of reach. That is the honest horizon of exhaustive search; the point of the tool is what happens below it.
+P19–P21 and P23–P24 have textbook solutions of 6–12 instructions; brute force at length 6 is ~10^12 programs (minutes on this GPU, well under a minute on a large discrete one), and length 7+ is out of reach. That is as far as exhaustive search goes here; the point of the tool is what happens below it.
 
 ## Spec language reference
 
@@ -184,7 +184,7 @@ deno task cli --bench                                # every preset, as a markdo
 deno task cli --selftest                             # per-op GPU-vs-CPU check + search cross-check
 ```
 
-(`deno.json` turns on extension-less imports; without it use `deno run -A --sloppy-imports cli/xorcery.ts`. Deno's WebGPU compiles the larger kernels noticeably slower than Chrome — up to ~10 s for the 16-op compare ISA, once per ISA per process.)
+(`deno.json` turns on extension-less imports; without it use `deno run -A --sloppy-imports cli/xorcery.ts`. Deno's WebGPU compiles the larger kernels noticeably slower than Chrome, up to ~10 s for the 16-op compare ISA, once per ISA per process.)
 
 ## Development
 
@@ -230,13 +230,13 @@ The GPU kernel is validated against the CPU enumerator: for several configuratio
 
 - Henry S. Warren, *Hacker's Delight* (2002, 2012) and his superoptimizer **Aha!** ("A Hacker's Assistant", C, CPU): the direct ancestor. Aha! reached 4-instruction programs in hours; xorcery reaches 5 in seconds and proves the result.
 - Massalin, *Superoptimizer: A Look at the Smallest Program* (1987).
-- Gulwani, Jha, Tiwari, Venkatesan, *Synthesis of Loop-Free Programs* (PLDI 2011) — the benchmark, solved there with an SMT solver (Brahma).
-- Schkufza, Sharma, Aiken, *Stochastic Superoptimization* (STOKE, 2013) — stochastic search over x86-64.
-- Sasnauskas et al., *Souper* — an LLVM superoptimizer built on SMT.
-- Valizadeh & Berger (2023, 2024) and *Simba* (arXiv 2605.08243, 2026) — GPU-accelerated enumerative synthesis on CUDA/H100s, the closest recent research; xorcery is the browser-native, verify-everything, interactive cousin.
+- Gulwani, Jha, Tiwari, Venkatesan, *Synthesis of Loop-Free Programs* (PLDI 2011): the benchmark, solved there with an SMT solver (Brahma).
+- Schkufza, Sharma, Aiken, *Stochastic Superoptimization* (STOKE, 2013): stochastic search over x86-64.
+- Sasnauskas et al., *Souper*: an LLVM superoptimizer built on SMT.
+- Valizadeh & Berger (2023, 2024) and *Simba* (arXiv 2605.08243, 2026): GPU-accelerated enumerative synthesis on CUDA/H100s, the closest recent research; xorcery runs in the browser and verifies every result.
 
 ## Author
 
-Zayd Mulani — [zayd.dpdns.org](https://zayd.dpdns.org) · [github.com/zaydmulani09](https://github.com/zaydmulani09)
+Zayd Mulani, [zayd.dpdns.org](https://zayd.dpdns.org) · [github.com/zaydmulani09](https://github.com/zaydmulani09)
 
 MIT License.
