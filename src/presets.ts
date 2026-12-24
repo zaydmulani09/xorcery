@@ -17,8 +17,8 @@ import { OpGroup } from './core/isa';
 export interface Preset {
   id: string;
   name: string;
-  /** hd = Hacker's Delight benchmark P1..P25; extra = additional classics */
-  group: 'hd' | 'extra';
+  /** hd = Hacker's Delight benchmark P1..P25; extra = additional classics; deep = constants outside the pool or programs past the brute-force horizon */
+  group: 'hd' | 'extra' | 'deep';
   spec: string;
   /** what the textbook says, for the reader */
   note: string;
@@ -78,6 +78,16 @@ export const PRESETS: Preset[] = [
   { id: 'round8', group: 'extra', name: 'round up to a multiple of 8', spec: '(x + 7) & ~7', note: 'Two ops with the constant -8 in the pool; three without.', size: 2, groups: BASE, consts: [0, 1, 7, 8, 0xfffffff8] },
   { id: 'rev2', group: 'extra', name: 'swap adjacent bit pairs', spec: '((x >> 2) & 0x33333333) | ((x & 0x33333333) << 2)', note: 'One step of a bit reversal. The search knows the mask trick or finds another.', size: 5, groups: BASE, consts: [2, 0x33333333, 0xcccccccc] },
   { id: 'mod3', group: 'extra', name: 'is x a multiple of 3? (no division)', spec: 'x % 3 == 0', note: 'Multiply by the modular inverse: x * 0xaaaaaaab <= 0x55555555. Needs multiply and an unsigned compare.', size: 2, groups: ['base', 'mul', 'cmp', 'cmpx'], consts: [0, 0xaaaaaaab, 0x55555555] },
+
+  // ---- deep: constants the pool does not have, or programs past the brute-force horizon ----
+  { id: 'rotl8', group: 'deep', name: 'rotate left by 8, no rotate op', spec: 'rotl(x, 8)', note: '(x << 8) | (x >> 24). Neither 8 nor 24 is in the default pool, so a pool-only search finds nothing at any length.', size: 3, groups: BASE, hard: true },
+  { id: 'sdiv4', group: 'deep', name: 'signed divide by 4, round toward zero', spec: '(int)x / 4', note: 'HD 10-1: (x + ((x >> 31) >>> 30)) >> 2 with arithmetic shifts. Needs the amounts 30 and 2.', size: 4, groups: BASE, hard: true },
+  { id: 'nibswap', group: 'deep', name: 'swap the nibbles of the low byte', spec: '((x & 0x0f) << 4) | ((x & 0xf0) >> 4)', note: 'Masks 0x0f, 0xf0 and the amount 4 all have to be discovered.', size: 5, groups: BASE, hard: true },
+  { id: 'signmag', group: 'deep', name: 'sign-magnitude to two\'s complement', spec: '(int)x < 0 ? -(x & 0x7fffffff) : x', note: 't = x >> 31 (arithmetic); ((x & 0x7fffffff) ^ t) - t. The mask is not in the pool.', size: 4, groups: BASE, hard: true },
+  { id: 'swaradd', group: 'deep', name: 'add four bytes lane-wise (SWAR)', spec: 'uint32_t lo = (x & 0x7f7f7f7f) + (y & 0x7f7f7f7f);\nlo ^ ((x ^ y) & 0x80808080)', note: 'HD 2-18: byte-wise addition without carries between lanes. Seven instructions, two inputs, three magic constants.', size: 7, groups: BASE, hard: true },
+  { id: 'mulhs', group: 'deep', name: 'signed high multiply from unsigned', spec: 'mulhs(x, y)', note: 'HD 8-3: mulhi(x, y) - ((x >> 31) & y) - ((y >> 31) & x) with arithmetic shifts. Seven instructions.', size: 7, groups: ['base', 'mul'], hard: true },
+  { id: 'bswapb', group: 'deep', name: 'byte swap, no bswap op', spec: 'bswap(x)', note: 'Rotates and two masks: (rotr(x, 8) & 0xff00ff00) | (rotl(x, 8) & 0x00ff00ff).', size: 5, groups: ['base', 'rot'], hard: true },
+  { id: 'gray', group: 'deep', name: 'Gray code to binary', spec: 'uint32_t t = x ^ (x >> 1);\nt = t ^ (t >> 2);\nt = t ^ (t >> 4);\nt = t ^ (t >> 8);\nt ^ (t >> 16)', note: 'Prefix xor from the top bit down: five xor-shift steps, ten instructions.', size: 10, groups: BASE, hard: true },
 ];
 
 export function presetById(id: string): Preset | undefined {
